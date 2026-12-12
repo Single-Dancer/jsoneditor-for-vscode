@@ -63,6 +63,18 @@ Edits are immediately synced to the VS Code document and marked as unsaved.
 They are not written to disk until you save. In read-only mode, the save command
 can still save changes already present in the document.
 
+### Large documents
+
+JSON Tree switches to a read-only preview above 2,097,152 UTF-16 code units,
+50,000 nodes (including the root), 128 levels of nesting, or 2,000 fields in
+one object. To bound memory use for source navigation and Diff, field names
+across all node paths are also limited to 8,388,608 UTF-16 code units in total.
+
+The preview shows up to the first 16,384 UTF-16 code units and skips validation,
+tree construction, Diff, and node navigation. Use the VS Code source editor to
+view or edit the full document. The previous mode returns automatically when
+the document fits within the limits. Diff applies the same limits to pasted JSON.
+
 ## Development
 
 The project uses pnpm and requires VS Code 1.90 or later.
@@ -78,6 +90,7 @@ Host. The following commands are also available:
 ```bash
 pnpm check     # TypeScript type-check and build
 pnpm package   # Create a VSIX package
+node --test test/json-tree-surface.test.cjs  # Large document and sync tests
 ```
 
 Open `test/preview.html` in a browser to preview the webview without VS Code.

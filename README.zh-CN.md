@@ -59,6 +59,16 @@ code --install-extension ./jsoneditor-for-vscode-*.vsix
 修改会立即同步到 VS Code 文档并标记为未保存；保存前不会写入磁盘。只读模式下，
 保存命令仍可保存文档中已有的修改。
 
+### 大文件保护
+
+文档超过 2,097,152 个 UTF-16 代码单元、50,000 个节点（含根节点）、128 层嵌套，
+或单个对象超过 2,000 个字段时，JSON Tree 自动切换到只读预览。为控制定位索引和
+Diff 的内存占用，所有节点路径中字段名的累计长度也限制为 8,388,608 个 UTF-16 代码单元。
+
+预览最多显示开头 16,384 个 UTF-16 代码单元，跳过 JSON 校验、建树、Diff 和节点定位。
+请在 VS Code 源文件中查看和编辑全文。文档回到限制以内后，原来的编辑模式会自动恢复。
+Diff 对粘贴的基准 JSON 也使用相同限制。
+
 ## 开发
 
 项目使用 pnpm，需要 VS Code 1.90 或更高版本。
@@ -73,6 +83,7 @@ pnpm build
 ```bash
 pnpm check     # TypeScript 类型检查和构建
 pnpm package   # 生成 VSIX 安装包
+node --test test/json-tree-surface.test.cjs  # 大文件保护和文档同步回归测试
 ```
 
 在浏览器中打开 `test/preview.html` 可预览 Webview，无需启动 VS Code。使用

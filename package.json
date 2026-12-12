@@ -2,7 +2,7 @@
   "name": "jsoneditor-for-vscode",
   "displayName": "JSON Tree (jsoneditor)",
   "description": "View the active JSON file as a collapsible tree with jsoneditor.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "publisher": "vasily",
   "icon": "media/icon.png",
   "homepage": "https://github.com/Single-Dancer/jsoneditor-for-vscode#readme",

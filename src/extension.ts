@@ -94,8 +94,6 @@ function openJsonTree(context: vscode.ExtensionContext): void {
       'media',
       'json-tree.svg'
     )
-    panel.webview.html = getWebviewHtml(panel.webview, context.extensionUri)
-
     const surface = new JsonTreeSurface(panel.webview)
     panelSurface = surface
 
@@ -104,6 +102,7 @@ function openJsonTree(context: vscode.ExtensionContext): void {
       undefined,
       context.subscriptions
     )
+    panel.webview.html = getWebviewHtml(panel.webview, context.extensionUri)
 
     panel.onDidDispose(
       () => {
@@ -134,17 +133,16 @@ class JsonTreeViewProvider implements vscode.WebviewViewProvider {
         vscode.Uri.joinPath(this.extensionUri, 'dist')
       ]
     }
-    webviewView.webview.html = getWebviewHtml(
-      webviewView.webview,
-      this.extensionUri
-    )
-
     const surface = new JsonTreeSurface(webviewView.webview)
     treeViewSurface = surface
 
     webviewView.webview.onDidReceiveMessage((message: unknown) => {
       surface.handleMessage(message)
     })
+    webviewView.webview.html = getWebviewHtml(
+      webviewView.webview,
+      this.extensionUri
+    )
 
     webviewView.onDidChangeVisibility(() => {
       if (webviewView.visible) {

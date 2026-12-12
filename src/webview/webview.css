@@ -20,6 +20,63 @@ body {
   display: none;
 }
 
+.limited-preview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.limited-preview header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+}
+
+.limited-preview h1 {
+  margin: 0;
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.limited-preview header span {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 3px;
+  font-size: 12px;
+  color: var(--vscode-badge-foreground);
+  background: var(--vscode-badge-background);
+}
+
+.limited-preview p {
+  margin: 0;
+  padding: 0 14px 9px;
+  border-bottom: 1px solid var(--vscode-panel-border);
+  color: var(--vscode-descriptionForeground);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.limited-preview textarea {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  padding: 12px 14px;
+  border: 0;
+  color: inherit;
+  background: var(--vscode-editor-background);
+  font: var(--vscode-editor-font-size)/1.6 var(--vscode-editor-font-family);
+}
+
+.limited-preview textarea:focus-visible {
+  outline: 1px solid var(--vscode-focusBorder);
+  outline-offset: -1px;
+}
+
 /*
  * jsoneditor ships a light theme. Every surface below is mapped onto the
  * current VS Code theme so the same stylesheet works in light and dark mode.

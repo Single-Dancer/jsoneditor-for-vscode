@@ -2,6 +2,9 @@ import JSONEditor, {
   type JSONEditorMode,
   type JSONEditorOptions
 } from 'jsoneditor'
+import { getJsonLimit, MAX_DOCUMENT_LENGTH } from '../json-limits'
+import type { WebviewMessage } from '../webview-messages'
+import { renderLimitedPreview } from './limited-preview'
 import 'jsoneditor/dist/jsoneditor.css'
 import './webview.css'
 
@@ -18,24 +21,6 @@ type JsonValue =
   | string
   | JsonValue[]
   | { [key: string]: JsonValue }
-
-type IncomingMessage =
-  | {
-      type: 'render'
-      uri: string
-      json: JsonValue
-      text: string
-      fileName: string
-    }
-  | {
-      type: 'error'
-      uri: string
-      text: string
-      fileName: string
-      message: string
-    }
-  | { type: 'empty'; message: string }
-  | { type: 'saved' }
 
 type WebviewState = {
   mode?: JSONEditorMode
@@ -112,20 +97,22 @@ let hasPendingChange = false
 let bannerTimer: number | undefined
 let suppressChange = false
 
-window.addEventListener('message', (event: MessageEvent<IncomingMessage>) => {
+window.addEventListener('message', (event: MessageEvent<WebviewMessage>) => {
   const message = event.data
 
   switch (message?.type) {
     case 'render':
-      renderTree(message.json, message.text, message.fileName, message.uri)
+      renderTree(message.text, message.fileName, message.uri)
       break
-    case 'error':
-      showDocumentError(
-        message.message,
-        message.fileName,
-        message.text,
-        message.uri
-      )
+    case 'limited':
+      if (currentUri !== message.uri) {
+        flushPendingChange()
+      }
+      currentUri = message.uri
+      destroyEditor()
+      hideBanner()
+      hideState()
+      renderLimitedPreview(editorElement, message)
       break
     case 'empty':
       showEmpty(message.message)
@@ -153,11 +140,33 @@ window.addEventListener(
 )
 
 bannerClose.addEventListener('click', hideBanner)
+editorElement.addEventListener('paste', (event) => {
+  if (!editor || isReadOnly) {
+    return
+  }
+  const text = event.clipboardData?.getData('text/plain') ?? ''
+  const reason = editor.getMode() === 'tree' && text.length <= MAX_DOCUMENT_LENGTH
+    ? undefined
+    : getJsonLimit(text)
+  if (reason) {
+    event.preventDefault()
+    event.stopPropagation()
+    showBanner(`${reason}，请在 VS Code 源文件中粘贴。`)
+  }
+}, true)
 diffForm.addEventListener('submit', (event) => {
   event.preventDefault()
   compareWithBaseline()
 })
 diffCancel.addEventListener('click', () => diffDialog.close())
+diffBaseline.addEventListener('paste', (event) => {
+  const reason = getJsonLimit(event.clipboardData?.getData('text/plain') ?? '')
+  if (reason) {
+    event.preventDefault()
+    diffError.textContent = `基准 JSON ${reason}，无法比较。`
+    diffError.hidden = false
+  }
+})
 diffBaseline.addEventListener('input', () => {
   diffError.hidden = true
 })
@@ -170,11 +179,19 @@ diffDialog.addEventListener('close', resetCompare)
 vscode.postMessage({ type: 'ready' })
 
 function renderTree(
-  json: JsonValue,
   text: string,
   fileName: string,
   uri: string
 ): void {
+  let json: JsonValue
+  try {
+    json = JSON.parse(text.replace(/^\uFEFF/, '')) as JsonValue
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error)
+    showDocumentError(`JSON 解析失败：${detail}`, fileName, text, uri)
+    return
+  }
+
   const switchedDocument = currentUri !== uri
   if (!switchedDocument && hasPendingChange) {
     flushPendingChange()
@@ -197,18 +214,17 @@ function renderTree(
     currentFileName = fileName
     suppressChange = true
     try {
-      if (switchedDocument) {
-        editor.set(json)
-      } else {
-        const mode = editor.getMode()
-        if (mode === 'code' || mode === 'text' || mode === 'preview') {
-          if (text !== editor.getText()) {
-            editor.updateText(text)
-          }
+      if (editor.getMode() === 'tree') {
+        if (switchedDocument) {
+          editor.set(json)
         } else {
           editor.update(json)
           resetTreePath(editor)
         }
+      } else if (switchedDocument) {
+        editor.setText(text)
+      } else if (text !== editor.getText()) {
+        editor.updateText(text)
       }
     } finally {
       suppressChange = false
@@ -243,7 +259,7 @@ function createEditor(
     if (mode === 'code' || mode === 'text' || mode === 'preview') {
       editor.setText(text)
     } else {
-      editor.set(json ?? (JSON.parse(text) as JsonValue))
+      editor.set(json === undefined ? JSON.parse(text) : json)
     }
     editor.setName(fileName)
   } finally {
@@ -361,6 +377,9 @@ function hideState(): void {
 
 function destroyEditor(): void {
   clearPendingChange()
+  if (diffDialog.open) {
+    diffDialog.close()
+  }
   editor?.destroy()
   editor = undefined
   editorElement.replaceChildren()
@@ -419,14 +438,22 @@ function syncReadOnlyToggle(): void {
 
 function compareWithBaseline(): void {
   try {
-    const baselineText = diffBaseline.value.trim()
-    if (!baselineText) {
+    const baselineText = diffBaseline.value
+    const baselineLimit = getJsonLimit(baselineText)
+    if (baselineLimit) {
+      throw new Error(`基准 JSON ${baselineLimit}。`)
+    }
+    if (!baselineText.trim()) {
       throw new Error('请粘贴用于比较的 JSON。')
     }
 
     const current = currentText() ?? lastRenderedText
-    const baselineData = JSON.parse(baselineText) as JsonValue
-    const currentData = JSON.parse(current) as JsonValue
+    const currentLimit = getJsonLimit(current)
+    if (currentLimit) {
+      throw new Error(`当前 JSON ${currentLimit}。`)
+    }
+    const baselineData = JSON.parse(baselineText.trim()) as JsonValue
+    const currentData = JSON.parse(current.replace(/^\uFEFF/, '')) as JsonValue
     compareBaselineData = baselineData
     compareCurrentData = currentData
     changedPathList = []
@@ -739,7 +766,7 @@ function save(): void {
     return
   }
 
-  if (isReadOnly) {
+  if (isReadOnly || !editor) {
     vscode.postMessage({ type: 'save', uri: currentUri })
     return
   }

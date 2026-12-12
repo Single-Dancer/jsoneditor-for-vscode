@@ -1,6 +1,8 @@
 import * as path from 'node:path'
 import * as vscode from 'vscode'
 import { parse as parseSourceMap, type Pointers } from 'json-source-map'
+import { getJsonLimit, MAX_DOCUMENT_LENGTH, PREVIEW_LENGTH } from './json-limits'
+import type { WebviewMessage } from './webview-messages'
 
 type IncomingMessage =
   | { type: 'ready' }
@@ -13,24 +15,6 @@ type IncomingMessage =
       path: Array<string | number>
     }
 
-type OutgoingMessage =
-  | {
-      type: 'render'
-      uri: string
-      json: unknown
-      text: string
-      fileName: string
-    }
-  | {
-      type: 'error'
-      uri: string
-      text: string
-      fileName: string
-      message: string
-    }
-  | { type: 'empty'; message: string }
-  | { type: 'saved' }
-
 /**
  * One webview (editor panel or Activity Bar view) connected to one document.
  * The document is the source of truth; changes from the webview are applied
@@ -39,6 +23,8 @@ type OutgoingMessage =
 export class JsonTreeSurface {
   private currentUri: string | undefined
   private emptyMessage = '请先打开一个 JSON 文件。'
+  private ready = false
+  private lastVersion: number | undefined
   private lastSentText: string | undefined
   private postTimer: ReturnType<typeof setTimeout> | undefined
   private sourceMap:
@@ -54,15 +40,21 @@ export class JsonTreeSurface {
   constructor(private readonly webview: vscode.Webview) {}
 
   showDocument(document: vscode.TextDocument): void {
-    this.currentUri = document.uri.toString()
+    const uri = document.uri.toString()
+    if (uri !== this.currentUri) {
+      this.resetDocument()
+      this.currentUri = uri
+    }
     this.emptyMessage = '请先打开一个 JSON 文件。'
     this.postDocument(document)
   }
 
   showEmpty(message: string): void {
-    this.currentUri = undefined
+    this.resetDocument()
     this.emptyMessage = message
-    void this.post({ type: 'empty', message })
+    if (this.ready) {
+      void this.post({ type: 'empty', message })
+    }
   }
 
   syncFromDocument(document: vscode.TextDocument): void {
@@ -70,10 +62,11 @@ export class JsonTreeSurface {
       return
     }
 
-    if (document.getText() === this.lastSentText) {
+    if (document.version === this.lastVersion || !this.ready) {
       return
     }
 
+    this.sourceMap = undefined
     if (this.postTimer) {
       clearTimeout(this.postTimer)
     }
@@ -93,13 +86,16 @@ export class JsonTreeSurface {
   }
 
   handleMessage(message: unknown): void {
-    if (!message || typeof message !== 'object') {
+    if (this.disposed || !message || typeof message !== 'object') {
       return
     }
 
     const data = message as Partial<IncomingMessage>
     switch (data.type) {
       case 'ready':
+        this.ready = true
+        this.postCurrentDocument()
+        break
       case 'refresh':
         this.postCurrentDocument()
         break
@@ -126,6 +122,14 @@ export class JsonTreeSurface {
 
   dispose(): void {
     this.disposed = true
+    this.resetDocument()
+  }
+
+  private resetDocument(): void {
+    this.currentUri = undefined
+    this.lastSentText = undefined
+    this.lastVersion = undefined
+    this.sourceMap = undefined
     if (this.postTimer) {
       clearTimeout(this.postTimer)
       this.postTimer = undefined
@@ -135,43 +139,52 @@ export class JsonTreeSurface {
   private postCurrentDocument(): void {
     const document = this.findDocument()
     if (document) {
-      this.postDocument(document)
+      this.postDocument(document, true)
     } else {
       void this.post({ type: 'empty', message: this.emptyMessage })
     }
   }
 
-  private postDocument(document: vscode.TextDocument): void {
-    if (this.disposed) {
+  private postDocument(document: vscode.TextDocument, force = false): void {
+    if (
+      !this.ready || this.disposed ||
+      (!force && this.lastVersion === document.version)
+    ) {
       return
     }
 
-    const text = document.getText()
-    this.lastSentText = text
+    const uri = document.uri.toString()
     const fileName = getFileName(document)
+    const length = documentLength(document)
+    const oversized = length > MAX_DOCUMENT_LENGTH
+    const text = oversized
+      ? document.getText(new vscode.Range(
+          document.positionAt(0),
+          document.positionAt(PREVIEW_LENGTH)
+        ))
+      : document.getText()
+    const reason = oversized ? '文档过大' : getJsonLimit(text)
+    this.lastVersion = document.version
 
-    try {
-      const json = JSON.parse(
-        text.replace(/^\uFEFF/, '')
-      ) as unknown
-
+    if (reason) {
+      this.lastSentText = undefined
+      this.sourceMap = undefined
       void this.post({
-        type: 'render',
-        uri: document.uri.toString(),
-        json,
-        text,
-        fileName
-      })
-    } catch (error) {
-      const detail = error instanceof Error ? error.message : String(error)
-      void this.post({
-        type: 'error',
-        uri: document.uri.toString(),
-        text,
+        type: 'limited',
+        uri,
         fileName,
-        message: `JSON 解析失败：${detail}`
+        reason,
+        text: text.slice(0, PREVIEW_LENGTH).replace(/[\uD800-\uDBFF]$/, ''),
+        truncated: length > PREVIEW_LENGTH
       })
+      return
     }
+
+    if (!force && text === this.lastSentText) {
+      return
+    }
+    this.lastSentText = text
+    void this.post({ type: 'render', uri, text, fileName })
   }
 
   private findDocument(
@@ -198,9 +211,21 @@ export class JsonTreeSurface {
       return undefined
     }
 
+    const length = documentLength(document)
     const isCurrentDocument = uri === this.currentUri
+    // A pending edit can arrive after an external change, before the debounce
+    // timer has switched the Webview to the read-only preview.
+    const needsCheck = !isCurrentDocument || this.lastVersion !== document.version
+    if (
+      length > MAX_DOCUMENT_LENGTH ||
+      (isCurrentDocument && this.lastSentText === undefined) ||
+      (needsCheck && getJsonLimit(document.getText()))
+    ) {
+      void vscode.window.showWarningMessage('只读预览无法写回，请在源文件中编辑。')
+      return undefined
+    }
 
-    if (document.getText() === text) {
+    if (length === text.length && document.getText() === text) {
       if (isCurrentDocument) {
         this.lastSentText = text
       }
@@ -210,6 +235,7 @@ export class JsonTreeSurface {
     // Set this before applying: the document change event fires while the edit
     // is being applied, and we do not want to echo it back into this webview.
     if (isCurrentDocument) {
+      this.lastVersion = undefined
       this.lastSentText = text
     }
 
@@ -218,15 +244,14 @@ export class JsonTreeSurface {
       document.uri,
       new vscode.Range(
         document.positionAt(0),
-        document.positionAt(document.getText().length)
+        document.positionAt(length)
       ),
       text
     )
 
     if (!(await vscode.workspace.applyEdit(edit))) {
-      if (isCurrentDocument) {
-        this.lastSentText = document.getText()
-        this.postDocument(document)
+      if (uri === this.currentUri) {
+        this.postDocument(document, true)
       }
       void vscode.window.showWarningMessage(
         `无法修改文件“${getFileName(document)}”，它可能是只读的。`
@@ -242,7 +267,11 @@ export class JsonTreeSurface {
     path: Array<string | number>
   ): Promise<void> {
     const document = this.findDocument(uri)
-    if (!document) {
+    if (
+      !document || uri !== this.currentUri ||
+      this.lastVersion !== document.version ||
+      this.lastSentText === undefined
+    ) {
       return
     }
 
@@ -252,7 +281,7 @@ export class JsonTreeSurface {
       sourceMap.uri !== uri ||
       sourceMap.version !== document.version
     ) {
-      const raw = document.getText()
+      const raw = this.lastSentText
       const bomOffset = raw.charCodeAt(0) === 0xfeff ? 1 : 0
 
       try {
@@ -314,9 +343,14 @@ export class JsonTreeSurface {
     void this.post({ type: 'saved' })
   }
 
-  private post(message: OutgoingMessage): Thenable<boolean> {
+  private post(message: WebviewMessage): Thenable<boolean> {
     return this.webview.postMessage(message)
   }
+}
+
+function documentLength(document: vscode.TextDocument): number {
+  // offsetAt clamps a position beyond the last line to the document end.
+  return document.offsetAt(new vscode.Position(document.lineCount, 0))
 }
 
 export function isJsonDocument(document: vscode.TextDocument): boolean {
