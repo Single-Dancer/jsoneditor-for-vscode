@@ -205,17 +205,14 @@
               window.postMessage(
                 params.get('error')
                   ? {
-                      type: 'error',
+                      type: 'render',
                       uri: 'file:///workspace/broken.json',
                       fileName: 'broken.json',
-                      text: '{ invalid',
-                      message:
-                        'JSON 解析失败：Unexpected token } in JSON at position 42'
+                      text: '{ invalid'
                     }
                   : {
                       type: 'render',
                       uri: 'file:///workspace/package.json',
-                      json: sample,
                       text: sampleText,
                       fileName: 'package.json'
                     },
