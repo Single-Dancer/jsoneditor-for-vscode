@@ -83,7 +83,7 @@ pnpm build
 ```bash
 pnpm check     # TypeScript 类型检查和构建
 pnpm package   # 生成 VSIX 安装包
-node --test test/json-tree-surface.test.cjs  # 大文件保护和文档同步回归测试
+node --test test/*.test.cjs  # 数字精度、大文件保护和文档同步回归测试（Node 22+）
 ```
 
 在浏览器中打开 `test/preview.html` 可预览 Webview，无需启动 VS Code。使用

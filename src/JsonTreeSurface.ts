@@ -35,6 +35,7 @@ export class JsonTreeSurface {
         pointers: Pointers
       }
     | undefined
+  private readonly pendingEdits = new Map<string, Promise<vscode.TextDocument | undefined>>()
   private disposed = false
 
   constructor(private readonly webview: vscode.Webview) {}
@@ -101,7 +102,7 @@ export class JsonTreeSurface {
         break
       case 'change':
         if (typeof data.text === 'string' && typeof data.uri === 'string') {
-          void this.applyText(data.uri, data.text)
+          void this.queueEdit(data.uri, data.text)
         }
         break
       case 'save':
@@ -197,6 +198,23 @@ export class JsonTreeSurface {
     return vscode.workspace.textDocuments.find(
       (document) => document.uri.toString() === uri
     )
+  }
+
+  // The webview can flush a debounced change immediately before Cmd+S.
+  // Don't let save() race the WorkspaceEdit or persist a rejected change.
+  private async queueEdit(uri: string, text: string): Promise<void> {
+    const prior = this.pendingEdits.get(uri)
+    const edit = prior
+      ? prior.then(document => document && this.applyText(uri, text))
+      : this.applyText(uri, text)
+    this.pendingEdits.set(uri, edit)
+    try {
+      await edit
+    } finally {
+      if (this.pendingEdits.get(uri) === edit) {
+        this.pendingEdits.delete(uri)
+      }
+    }
   }
 
   private async applyText(
@@ -326,6 +344,11 @@ export class JsonTreeSurface {
     uri: string,
     text: string | undefined
   ): Promise<void> {
+    const pending = this.pendingEdits.get(uri)
+    if (pending && !(await pending)) {
+      return
+    }
+
     const document = text === undefined
       ? this.findDocument(uri)
       : await this.applyText(uri, text)

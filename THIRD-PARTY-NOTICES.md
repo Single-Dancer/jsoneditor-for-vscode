@@ -4,6 +4,9 @@ This extension bundles [jsoneditor](https://github.com/josdejong/jsoneditor)
 10.4.3, Copyright (C) 2011-2026 Jos de Jong, licensed under the Apache License
 2.0. Its license and notice are included in `third-party/jsoneditor/`.
 
+The extension adapts the prebuilt bundle during the build to preserve JSON
+number literals when parsing, editing, switching modes and serializing.
+
 The prebuilt jsoneditor bundle includes the following dependencies:
 
 | Dependency | License | License file |

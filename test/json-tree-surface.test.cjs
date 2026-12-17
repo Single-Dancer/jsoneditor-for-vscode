@@ -13,7 +13,7 @@ const bundle = buildSync({
 }).outputFiles[0].text
 const load = compileFunction(bundle, ['module', 'require'])
 
-function setup(text) {
+function setup(text, applyEdit = async () => true) {
   const messages = []
   const reads = []
   const edits = []
@@ -53,7 +53,7 @@ function setup(text) {
     Selection: class {},
     WorkspaceEdit: class { replace(uri, range, text) { edits.push(text) } },
     TextEditorRevealType: {},
-    workspace: { textDocuments: [document], applyEdit: async () => true },
+    workspace: { textDocuments: [document], applyEdit },
     window: {
       showTextDocument: async () => ({ revealRange() {} }),
       showWarningMessage() {}
@@ -166,4 +166,23 @@ test('document changes invalidate the index and recover from limited mode', asyn
   assert.equal(surface.sourceMap, undefined)
   assert.equal(surface.lastSentText, undefined)
   assert.equal(messages.at(-1).type, 'empty')
+})
+
+test('Cmd+S waits for a flushed tree edit and never saves a failed one', async () => {
+  for (const success of [true, false]) {
+    let finish
+    const applied = new Promise(resolve => { finish = resolve })
+    const initial = '{"id":9007199254740993,"label":"before"}'
+    const { surface, uri, edits, saves, messages } = setup(initial, () => applied)
+    const text = initial.replace('before', 'after')
+    surface.handleMessage({ type: 'change', uri, text })
+    surface.handleMessage({ type: 'save', uri })
+    assert.deepEqual(edits, [text])
+    assert.equal(saves(), 0)
+    finish(success)
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(saves(), success ? 1 : 0)
+    assert.equal(messages.at(-1).type, success ? 'saved' : 'render')
+    surface.dispose()
+  }
 })

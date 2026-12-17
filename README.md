@@ -90,7 +90,7 @@ Host. The following commands are also available:
 ```bash
 pnpm check     # TypeScript type-check and build
 pnpm package   # Create a VSIX package
-node --test test/json-tree-surface.test.cjs  # Large document and sync tests
+node --test test/*.test.cjs  # Number precision, large documents and sync (Node 22+)
 ```
 
 Open `test/preview.html` in a browser to preview the webview without VS Code.

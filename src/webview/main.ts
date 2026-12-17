@@ -4,6 +4,7 @@ import JSONEditor, {
 } from 'jsoneditor'
 import { getJsonLimit, MAX_DOCUMENT_LENGTH } from '../json-limits'
 import type { WebviewMessage } from '../webview-messages'
+import { ExactNumber, parseJson, sameNumber } from './json-numbers'
 import { renderLimitedPreview } from './limited-preview'
 import 'jsoneditor/dist/jsoneditor.css'
 import './webview.css'
@@ -18,6 +19,7 @@ type JsonValue =
   | null
   | boolean
   | number
+  | ExactNumber
   | string
   | JsonValue[]
   | { [key: string]: JsonValue }
@@ -185,7 +187,7 @@ function renderTree(
 ): void {
   let json: JsonValue
   try {
-    json = JSON.parse(text.replace(/^\uFEFF/, '')) as JsonValue
+    json = parseJson(text) as JsonValue
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error)
     showDocumentError(`JSON 解析失败：${detail}`, fileName, text, uri)
@@ -259,7 +261,7 @@ function createEditor(
     if (mode === 'code' || mode === 'text' || mode === 'preview') {
       editor.setText(text)
     } else {
-      editor.set(json === undefined ? JSON.parse(text) : json)
+      editor.set(json === undefined ? parseJson(text) : json)
     }
     editor.setName(fileName)
   } finally {
@@ -452,8 +454,8 @@ function compareWithBaseline(): void {
     if (currentLimit) {
       throw new Error(`当前 JSON ${currentLimit}。`)
     }
-    const baselineData = JSON.parse(baselineText.trim()) as JsonValue
-    const currentData = JSON.parse(current.replace(/^\uFEFF/, '')) as JsonValue
+    const baselineData = parseJson(baselineText.trim()) as JsonValue
+    const currentData = parseJson(current) as JsonValue
     compareBaselineData = baselineData
     compareCurrentData = currentData
     changedPathList = []
@@ -590,6 +592,7 @@ function findExistingPath(root: JsonValue, path: readonly string[]): string[] {
     } else if (
       value !== null &&
       typeof value === 'object' &&
+      !(value instanceof ExactNumber) &&
       Object.prototype.hasOwnProperty.call(value, segment)
     ) {
       value = value[segment]
@@ -614,6 +617,13 @@ function collectChangedPaths(
       changed.add(serializedPath)
       changedPathList.push(changedPath)
     }
+  }
+
+  if (left instanceof ExactNumber || right instanceof ExactNumber) {
+    if (!sameNumber(left, right)) {
+      markChanged(path)
+    }
+    return changed
   }
 
   if (Array.isArray(left) || Array.isArray(right)) {
